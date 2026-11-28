@@ -353,6 +353,7 @@ def my_order_detail_api(request, order_id):
 
     return Response(serializer.data)
 
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def create_order_api(request):
@@ -363,13 +364,47 @@ def create_order_api(request):
 
     data = serializer.validated_data
 
-    total = 0
+    # Суммируем количество, если один товар указан несколько раз
+    requested = {}
 
     for item in data['items']:
-        product = Product.objects.get(id=item['product_id'])
-        total += product.price * item['quantity']
+        product_id = item['product_id']
+        quantity = item['quantity']
+
+        requested[product_id] = requested.get(product_id, 0) + quantity
 
     with transaction.atomic():
+
+        # Блокируем выбранные товары на время транзакции
+        products = Product.objects.select_for_update().filter(
+            id__in=requested.keys()
+        ).order_by('id')
+
+        products_by_id = {
+            product.id: product for product in products
+        }
+
+        if len(products_by_id) != len(requested):
+            return Response(
+                {'error': 'Один из товаров больше не существует.'},
+                status=400
+            )
+
+        # Повторно проверяем остатки после получения блокировки
+        for product_id, quantity in requested.items():
+            product = products_by_id[product_id]
+
+            if product.quantity < quantity:
+                return Response(
+                    {'error': f'Недостаточно товара: {product.name}'},
+                    status=400
+                )
+
+        total = sum(
+            products_by_id[item['product_id']].price * item['quantity']
+            for item in data['items']
+        )
+
         order = Order.objects.create(
             user=request.user,
             customer_name=data['customer_name'],
@@ -379,7 +414,7 @@ def create_order_api(request):
         )
 
         for item in data['items']:
-            product = Product.objects.get(id=item['product_id'])
+            product = products_by_id[item['product_id']]
 
             OrderItem.objects.create(
                 order=order,
@@ -390,13 +425,17 @@ def create_order_api(request):
                 quantity=item['quantity']
             )
 
-            product.quantity -= item['quantity']
-            product.save()
+        # Списываем суммарное количество каждого товара
+        for product_id, quantity in requested.items():
+            product = products_by_id[product_id]
+            product.quantity -= quantity
+            product.save(update_fields=['quantity'])
 
     return Response(
         OrderSerializer(order).data,
         status=201
     )
+
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])

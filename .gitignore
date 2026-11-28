@@ -1,10 +1,11 @@
-@"
 .venv/
 __pycache__/
 *.py[cod]
 db.sqlite3
+db.sqlite3.backup
+sqlite_data.json
 .env
+media/
+config/settings_sqlite.py
 .idea/
 .vscode/
-"@ | Set-Content .gitignore
-media/
