@@ -151,3 +151,11 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.TokenAuthentication',
     ],
 }
+
+# Celery settings
+CELERY_BROKER_URL = "redis://aroma-redis:6379/0"
+CELERY_RESULT_BACKEND = "redis://aroma-redis:6379/1"
+
+# Email settings для тестирования
+
+DEFAULT_FROM_EMAIL = "AROMA OASIS <shop@example.com>"

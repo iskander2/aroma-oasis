@@ -1,0 +1,33 @@
+services:
+  web:
+    build: .
+    container_name: aroma-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_HOST: aroma-postgres
+      DB_PORT: "5432"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./media:/app/media
+    networks:
+      - aroma-network
+
+  celery:
+    build: .
+    container_name: aroma-celery
+    restart: unless-stopped
+    command: celery -A config worker --loglevel=info
+    env_file:
+      - .env
+    environment:
+      DB_HOST: aroma-postgres
+      DB_PORT: "5432"
+    networks:
+      - aroma-network
+
+networks:
+  aroma-network:
+    external: true

@@ -103,6 +103,11 @@ class Order(models.Model):
     total_price = models.DecimalField(max_digits=10, decimal_places=2)
     customer_name = models.CharField(max_length=100, default="")
     phone = models.CharField(max_length=20, default="")
+    email = models.EmailField(
+    "Электронная почта",
+    blank=True,
+    default=""
+    )
     address = models.TextField(default="")
 
     status = models.CharField(

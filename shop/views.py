@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from .serializers import ProductSerializer,OrderSerializer, OrderCreateSerializer
 from .permissions import IsAdminOrReadOnly
 from rest_framework.permissions import IsAuthenticated,IsAdminUser
+from .tasks import send_order_notification, send_customer_confirmation
 
 
 def home(request):
@@ -176,33 +177,58 @@ def checkout(request):
     customer_name = request.POST.get("customer_name", "").strip()
     phone = request.POST.get("phone", "").strip()
     address = request.POST.get("address", "").strip()
+    email = request.POST.get("email", "").strip()
 
     if not customer_name or not phone or not address:
         messages.error(request, "Заполните все поля!")
         return redirect("cart_detail")
 
-    total = 0
+    cart_items = {
+        int(product_id): int(quantity)
+        for product_id, quantity in cart.items()
+    }
 
-    for product_id, quantity in cart.items():
-        product = get_object_or_404(Product, id=product_id)
+    if any(quantity <= 0 for quantity in cart_items.values()):
+        messages.error(request, "Некорректное количество товара!")
+        return redirect("cart_detail")
 
-        if product.quantity < quantity:
-            messages.error(request, "Недостаточно товара на складе!")
+    with transaction.atomic():
+
+        products = Product.objects.select_for_update().filter(
+            id__in=cart_items.keys()
+        ).order_by("id")
+
+        products = list(products)
+
+        if len(products) != len(cart_items):
+            messages.error(request, "Некоторые товары больше не существуют!")
             return redirect("cart_detail")
 
-        total += product.price * quantity
-    with transaction.atomic():
+        total = 0
+
+        for product in products:
+            quantity = cart_items[product.id]
+
+            if product.quantity < quantity:
+                messages.error(
+                    request,
+                    f"Недостаточно товара «{product.name}» на складе!"
+                )
+                return redirect("cart_detail")
+
+            total += product.price * quantity
 
         order = Order.objects.create(
             user=request.user,
             total_price=total,
             customer_name=customer_name,
             phone=phone,
+            email=email,
             address=address
-    )
+        )
 
-        for product_id, quantity in cart.items():
-            product = get_object_or_404(Product, id=product_id)
+        for product in products:
+            quantity = cart_items[product.id]
 
             OrderItem.objects.create(
                 order=order,
@@ -211,14 +237,26 @@ def checkout(request):
                 price=product.price,
                 volume_ml=product.volume_ml,
                 quantity=quantity
-        )
+            )
 
             product.quantity -= quantity
-            product.save()
+            product.save(update_fields=["quantity"])
+        transaction.on_commit(
+            lambda: send_order_notification.delay(order.id),
+            robust=True
+            )
+        if email:
+            transaction.on_commit(
+                lambda: send_customer_confirmation.delay(order.id),
+                robust=True
+            )
+
 
     request.session["cart"] = {}
 
     return redirect("order_detail", order_id=order.id)
+
+
 @require_POST
 def increase_quantity(request, product_id):
     cart = request.session.get("cart", {})
